@@ -2,6 +2,7 @@
 
 import { Bot, User } from "lucide-react";
 import { ConfirmationCard } from "@/components/assistant/confirmation-card";
+import { MarkdownText } from "@/components/assistant/markdown-text";
 import { PlanCard } from "@/components/assistant/plan-card";
 import type { AssistantMessage } from "@/hooks/use-assistant";
 import { cn } from "@/lib/utils";
@@ -63,14 +64,16 @@ export function MessageBubble({ message, onApprove, onReject, disabled }: Messag
       <div className={cn("flex max-w-[85%] flex-col gap-2", isUser ? "items-end" : "items-start")}>
         <div
           className={cn(
-            "whitespace-pre-wrap rounded-2xl px-4 py-2.5 text-sm leading-relaxed shadow-sm",
+            "rounded-2xl px-4 py-2.5 text-sm leading-relaxed shadow-sm",
+            isUser && "whitespace-pre-wrap",
             isUser
               ? "rounded-br-md bg-brand-gradient text-white"
               : "rounded-bl-md border border-border/70 bg-card text-card-foreground",
             message.failed && "border border-destructive/40 opacity-70",
           )}
         >
-          {message.content}
+          {/* The user's words stay as typed; the assistant's answers are Markdown (headings, bold, lists). */}
+          {isUser ? message.content : <MarkdownText text={message.content} />}
         </div>
 
         {message.plan ? <PlanCard plan={message.plan} /> : null}

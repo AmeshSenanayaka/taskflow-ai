@@ -22,4 +22,9 @@ public final class GuardrailCodes {
 
     private GuardrailCodes() {
     }
+
+    /** Phase 3.5: a change waits for the user's approval (a delete, or more changes than the threshold). */
+    public static final String APPROVAL_REQUIRED = "APPROVAL_REQUIRED";
+    /** Phase 3.5: the message reached its execution budget and was stopped safely. */
+    public static final String BUDGET_EXCEEDED = "BUDGET_EXCEEDED";
 }

@@ -14,7 +14,9 @@ public record SupervisorChatResponse(
         @Schema(description = "Phase 3.2: the validated day plan, when PlanningAgent produced one")
         DailyPlan plan,
         @Schema(description = "Phase 3.3: codes of the guardrails that acted on this turn, e.g. INPUT_OUT_OF_SCOPE")
-        List<String> guardrails
+        List<String> guardrails,
+        @Schema(description = "Phase 3.5: changes that wait for the user's approval, if any")
+        PendingConfirmation pendingConfirmation
 ) {
 
     @Schema(description = "How the request was processed")

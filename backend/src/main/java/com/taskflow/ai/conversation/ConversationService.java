@@ -125,6 +125,16 @@ public class ConversationService {
         entity.touch(userMessage, now);
     }
 
+    /** Appends an assistant note outside a chat turn (Phase 3.5: the outcome of an approval). */
+    @Transactional
+    public void recordNote(UUID ownerId, UUID conversationId, String content) {
+        AiConversation entity = repository.findByIdAndOwnerId(conversationId, ownerId)
+                .orElseThrow(ConversationNotFoundException::new);
+        Instant now = Instant.now(clock);
+        messages.save(new AiChatMessage(entity.getId(), AiChatMessage.Role.ASSISTANT, content, null, null, now));
+        entity.touch(null, now);
+    }
+
     /**
      * Retention: deletes every conversation without activity for longer than {@code taskflow.ai.memory.retention},
      * with its memory and transcript.

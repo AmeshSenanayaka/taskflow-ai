@@ -50,16 +50,46 @@ public final class TaskSpecifications {
             if (filter.dueDateTo() != null) {
                 predicates.add(cb.lessThanOrEqualTo(root.get("dueDate"), filter.dueDateTo()));
             }
-            if (filter.search() != null && !filter.search().isBlank()) {
-                String pattern = "%" + filter.search().trim().toLowerCase() + "%";
+            // Every word of the search must appear in the title or the description, ignoring case, punctuation and
+            // word order: "Review architecture document." and "\"review the Architecture Document\"" both find
+            // "Review Architecture Document". An agent often passes the user's quoted words, with the quotes.
+            for (String word : searchWords(filter.search())) {
+                String pattern = "%" + escapeLike(word) + "%";
                 predicates.add(cb.or(
-                        cb.like(cb.lower(root.get("title")), pattern),
-                        cb.like(cb.lower(cb.coalesce(root.get("description"), "")), pattern)
+                        cb.like(cb.lower(root.get("title")), pattern, '\\'),
+                        cb.like(cb.lower(cb.coalesce(root.get("description"), "")), pattern, '\\')
                 ));
             }
 
             return cb.and(predicates.toArray(Predicate[]::new));
         };
+    }
+
+    /** Words that describe the request, not the task ("my task called ..."): ignored when other words remain. */
+    private static final java.util.Set<String> FILLER_WORDS = java.util.Set.of(
+            "a", "an", "the", "my", "our", "your", "this", "that", "task", "tasks", "called", "titled", "named");
+
+    /**
+     * The words of a search, lower case, without punctuation or quotes, and without filler words when other words
+     * remain; empty when there are none.
+     */
+    static List<String> searchWords(String search) {
+        List<String> words = new ArrayList<>();
+        if (search == null) {
+            return words;
+        }
+        for (String word : search.toLowerCase(java.util.Locale.ROOT).split("[^\\p{L}\\p{N}]+")) {
+            if (!word.isEmpty() && !words.contains(word)) {
+                words.add(word);
+            }
+        }
+        List<String> meaningful = words.stream().filter(word -> !FILLER_WORDS.contains(word)).toList();
+        return meaningful.isEmpty() ? words : meaningful;
+    }
+
+    /** Words contain only letters and digits, so they never carry LIKE wildcards; escaped anyway, defensively. */
+    private static String escapeLike(String word) {
+        return word.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_");
     }
 
     /**

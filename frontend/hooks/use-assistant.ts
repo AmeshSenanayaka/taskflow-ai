@@ -15,7 +15,7 @@ import type {
   PendingConfirmation,
 } from "@/types/ai";
 
-export type ConfirmationState = "pending" | "approved" | "rejected" | "expired";
+export type ConfirmationState = "pending" | "approved" | "rejected" | "expired" | "failed";
 
 export interface AssistantMessage {
   id: string;
@@ -120,6 +120,8 @@ export function useAssistant() {
   }, []);
 
   useEffect(() => {
+    // Loading the stored conversations once on mount is the intended effect here.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     void refreshConversations();
   }, [refreshConversations]);
 
@@ -218,14 +220,16 @@ export function useAssistant() {
           decision === "approve"
             ? await aiApi.approve(confirmation.confirmationId, conversationId)
             : await aiApi.reject(confirmation.confirmationId, conversationId);
+        // Phase 3.5: an approval can fail when a task rule refuses a change now; then nothing was changed.
+        const failed = (response as { status?: string }).status === "FAILED";
+        const next: ConfirmationState = decision === "reject" ? "rejected" : failed ? "failed" : "approved";
         setMessages((current) =>
-          current.map((item) =>
-            item.id === messageId ? { ...item, confirmationState: decision === "approve" ? "approved" : "rejected" } : item,
-          ),
+          current.map((item) => (item.id === messageId ? { ...item, confirmationState: next } : item)),
         );
         applyResponse(response, mode);
       } catch (caught) {
-        const expired = caught instanceof ApiError && [403, 404, 410].includes(caught.status);
+        // 404 unknown, 409 already decided (e.g. in another tab), 410 expired: the card can no longer be used.
+        const expired = caught instanceof ApiError && [403, 404, 409, 410].includes(caught.status);
         if (expired) {
           setMessages((current) =>
             current.map((item) => (item.id === messageId ? { ...item, confirmationState: "expired" } : item)),

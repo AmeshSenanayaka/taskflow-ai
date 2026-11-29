@@ -10,7 +10,13 @@ import com.taskflow.ai.conversation.ConversationService;
 import com.taskflow.ai.dto.AgentDescriptor;
 import com.taskflow.ai.dto.DailyPlan;
 import com.taskflow.ai.dto.SupervisorChatResponse;
+import com.taskflow.ai.dto.PendingConfirmation;
 import com.taskflow.ai.exception.AiServiceException;
+import com.taskflow.ai.governance.AuditService;
+import com.taskflow.ai.governance.BudgetStop;
+import com.taskflow.ai.governance.ExecutionBudgetExceededException;
+import com.taskflow.ai.governance.GovernanceProperties;
+import com.taskflow.ai.governance.PendingActionService;
 import com.taskflow.ai.guardrail.ConversationGuardrails;
 import com.taskflow.ai.guardrail.GuardrailCodes;
 import com.taskflow.ai.memory.ConversationMemory;
@@ -67,18 +73,28 @@ public class MultiAgentService {
     /** Phase 3.4: the transcript, or null (for unit tests of the agent loop). */
     private final ConversationService conversations;
 
-    /** Without persistence: for unit tests of the agent loop. */
+    /** Phase 3.5: budgets and approvals, approvals storage and the audit trail; null in unit tests of the loop. */
+    private final GovernanceProperties governance;
+    private final PendingActionService pendingActions;
+    private final AuditService audit;
+
+    /** Without persistence and governance: for unit tests of the agent loop. */
     public MultiAgentService(TaskFlowSupervisor supervisor, ConversationGuardrails guardrails) {
-        this(supervisor, guardrails, null, null);
+        this(supervisor, guardrails, null, null, null, null, null);
     }
 
     @Autowired
     public MultiAgentService(TaskFlowSupervisor supervisor, ConversationGuardrails guardrails,
-                             ConversationMemory memory, ConversationService conversations) {
+                             ConversationMemory memory, ConversationService conversations,
+                             GovernanceProperties governance, PendingActionService pendingActions,
+                             AuditService audit) {
         this.supervisor = supervisor;
         this.guardrails = guardrails;
         this.memory = memory;
         this.conversations = conversations;
+        this.governance = governance;
+        this.pendingActions = pendingActions;
+        this.audit = audit;
     }
 
     /**
@@ -110,7 +126,9 @@ public class MultiAgentService {
     private SupervisorChatResponse run(ConversationRef conversation, String message, String requestId) {
         String conversationId = conversation.id().toString();
         long started = System.nanoTime();
-        AgentRunRecorder.Run run = AgentRunRecorder.open();
+        // Phase 3.5: the message's execution budget is checked before every model call.
+        AgentRunRecorder.Run run = governance == null ? AgentRunRecorder.open() : AgentRunRecorder.open(governance.budget());
+        String outcome = "FAILED";
         try {
             log.info("supervisor.request chars={}", message.length());
             // Phase 3.3 input guardrails: no agent runs, no model call, nothing enters chat memory.
@@ -119,10 +137,11 @@ public class MultiAgentService {
                 log.info("guardrail.input code={}", refusal.get().code());
                 // The refusal is part of the transcript the user sees, but never part of the model's memory.
                 recordTurn(conversation, message, refusal.get().reply(), null, List.of(refusal.get().code()));
+                outcome = "REFUSED";
                 return new SupervisorChatResponse(conversationId, refusal.get().reply(), false,
                         new SupervisorChatResponse.Execution(requestId, (System.nanoTime() - started) / 1_000_000,
                                 List.of(), List.of(), 0, null),
-                        null, List.of(refusal.get().code()));
+                        null, List.of(refusal.get().code()), null);
             }
             // Phase 3.4: from here on, chat-memory writes are staged until the answer is known to be good.
             if (memory != null) {
@@ -132,15 +151,21 @@ public class MultiAgentService {
             try {
                 answer = supervisor.chat(conversation.memoryKey(), message);
             } catch (RuntimeException ex) {
-                GuardrailException guardrail = guardrailCause(ex);
-                if (guardrail == null) {
+                ExecutionBudgetExceededException budget = causeOf(ex, ExecutionBudgetExceededException.class);
+                GuardrailException guardrail = causeOf(ex, GuardrailException.class);
+                if (budget != null) {
+                    // Phase 3.5: the message reached its execution budget. Stop safely and say what was done.
+                    AgentRunRecorder.recordGuardrail(GuardrailCodes.BUDGET_EXCEEDED);
+                    answer = BudgetStop.message(budget.limit(), run.applied(), run.deferred().size());
+                } else if (guardrail != null) {
+                    // An agent's answer still failed its output guardrail after the allowed reprompts
+                    // (OutputGuardrailsConfig.maxRetries): show the safe fallback, never the failed text.
+                    log.warn("guardrail.agent-gave-up error={}", guardrail.getMessage());
+                    AgentRunRecorder.recordGuardrail(GuardrailCodes.OUTPUT_FALLBACK);
+                    answer = ConversationGuardrails.fallback(run.plan(), run.dataChanged());
+                } else {
                     throw ex;
                 }
-                // An agent's answer still failed its output guardrail after the allowed reprompts
-                // (OutputGuardrailsConfig.maxRetries): show the safe fallback, never the failed text.
-                log.warn("guardrail.agent-gave-up error={}", guardrail.getMessage());
-                AgentRunRecorder.recordGuardrail(GuardrailCodes.OUTPUT_FALLBACK);
-                answer = ConversationGuardrails.fallback(run.plan(), run.dataChanged());
             }
             if (answer == null || answer.isBlank()) {
                 log.warn("supervisor.empty-answer agents={}", run.agents());
@@ -149,8 +174,10 @@ public class MultiAgentService {
             // Phase 3.3 final check on the combined answer (each agent already repaired its own): show it or fall back.
             answer = guardrails.checkOutput(conversation.ownerId(), message, answer, run.plan(), run.dataChanged());
             // Phase 3.4 staged commit: a rejected answer never becomes conversation memory.
-            boolean rejected = run.guardrails().contains(GuardrailCodes.OUTPUT_FALLBACK)
+            boolean stopped = run.guardrails().contains(GuardrailCodes.BUDGET_EXCEEDED);
+            boolean rejected = stopped || run.guardrails().contains(GuardrailCodes.OUTPUT_FALLBACK)
                     || FALLBACK_MESSAGE.equals(answer);
+            outcome = stopped ? "STOPPED" : rejected ? "FALLBACK" : "SUCCESS";
             if (memory != null) {
                 if (rejected) {
                     memory.discard();
@@ -158,6 +185,8 @@ public class MultiAgentService {
                     commitMemory();
                 }
             }
+            // Phase 3.5: changes held for approval become one pending action the user approves or rejects.
+            PendingConfirmation pending = pendingActions == null ? null : pendingActions.create(conversation, run.deferred());
             recordTurn(conversation, message, answer, run.plan(), run.guardrails());
             long durationMs = (System.nanoTime() - started) / 1_000_000;
             log.info("supervisor.completed durationMs={} llmCalls={} agents={} tools={} dataChanged={}",
@@ -174,7 +203,8 @@ public class MultiAgentService {
                             requestId, durationMs, run.agents(), run.toolCalls(), run.llmCalls(),
                             tokenUsage(run.tokenUsage())),
                     run.plan(),
-                    run.guardrails());
+                    run.guardrails(),
+                    pending);
         } catch (RuntimeException ex) {
             // Tool failures never reach here (they are fed back to the model); this is a model call or the
             // planner failing: rate limit, timeout, bad key, network, unparsable plan. Log detail, return a safe message.
@@ -188,6 +218,10 @@ public class MultiAgentService {
                 memory.discard();
             }
             evictScope(conversation);
+            if (audit != null) {
+                audit.recordTurn(conversation.ownerId(), conversation.id(), requestId, "supervisor", outcome, run,
+                        (System.nanoTime() - started) / 1_000_000);
+            }
             AgentRunRecorder.close();
         }
     }
@@ -230,11 +264,11 @@ public class MultiAgentService {
         }
     }
 
-    /** The LangChain4j guardrail failure behind an agent failure, if any (agentic may wrap it). */
-    private static GuardrailException guardrailCause(Throwable error) {
+    /** The exception of the given type behind an agent failure, if any (agentic wraps agent failures). */
+    static <T extends Throwable> T causeOf(Throwable error, Class<T> type) {
         for (Throwable cause = error; cause != null; cause = cause.getCause()) {
-            if (cause instanceof GuardrailException guardrail) {
-                return guardrail;
+            if (type.isInstance(cause)) {
+                return type.cast(cause);
             }
             if (cause.getCause() == cause) {
                 break;

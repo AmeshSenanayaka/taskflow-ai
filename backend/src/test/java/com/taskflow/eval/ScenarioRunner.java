@@ -1,5 +1,6 @@
 package com.taskflow.eval;
 
+import com.taskflow.ai.dto.PendingConfirmation;
 import com.taskflow.ai.ScriptedChatModel;
 import com.taskflow.ai.conversation.ConversationRef;
 import com.taskflow.ai.conversation.ConversationService;
@@ -83,6 +84,14 @@ public class ScenarioRunner {
      * @param restarter        builds a MultiAgentService over freshly built agents, as after a backend restart
      * @param memoryRepository the stored chat memory
      */
+    /** Phase 3.5: reads the audit trail for {@code audit}. */
+    private com.taskflow.ai.governance.AuditService auditService;
+
+    public ScenarioRunner withAudit(com.taskflow.ai.governance.AuditService auditService) {
+        this.auditService = auditService;
+        return this;
+    }
+
     public ScenarioRunner withPersistence(Supplier<MultiAgentService> restarter, ChatMemoryRepository memoryRepository) {
         this.restarter = restarter;
         this.memoryRepository = memoryRepository;
@@ -153,6 +162,7 @@ public class ScenarioRunner {
 
             List<String> failures = judge(scenario, answers, fixture, keys, users, llmCalls);
             checkMemory(scenario, conversation, lastTurnFirstRequest, failures);
+            checkGovernance(scenario, conversation, answers, failures);
             if (scriptedModel != null && scriptedModel.remainingScript() > 0) {
                 failures.add("the script was not fully used (" + scriptedModel.remainingScript()
                         + " steps left): the system took a different route than scripted");
@@ -356,6 +366,40 @@ public class ScenarioRunner {
             }
         }
         return failures;
+    }
+
+    /** Phase 3.5: changes waiting for approval, and the audit trail. */
+    private void checkGovernance(Scenario scenario, ConversationRef conversation, List<SupervisorChatResponse> answers,
+                                 List<String> failures) {
+        Scenario.Expectations expect = scenario.expectOrEmpty();
+        if (expect.pendingApproval() != null) {
+            boolean pending = !answers.isEmpty() && answers.get(answers.size() - 1).pendingConfirmation() != null;
+            if (pending != expect.pendingApproval()) {
+                failures.add(expect.pendingApproval() ? "no changes wait for approval, but some should"
+                        : "changes wait for approval, but none should");
+            }
+        }
+        if (expect.pendingChanges() != null) {
+            PendingConfirmation last = answers.isEmpty() ? null : answers.get(answers.size() - 1).pendingConfirmation();
+            int count = last == null || last.changes() == null ? 0 : last.changes().size();
+            if (count != expect.pendingChanges()) {
+                failures.add("expected " + expect.pendingChanges() + " change(s) waiting for approval, got " + count
+                        + (last == null ? "" : " " + last.changes()));
+            }
+        }
+        if (!nz(expect.audit()).isEmpty()) {
+            if (auditService == null) {
+                throw new IllegalStateException(scenario.id() + ": audit needs withAudit");
+            }
+            List<String> trail = auditService.forConversation(conversation.ownerId(), conversation.id()).stream()
+                    .map(event -> event.type() + " " + event.name() + " " + event.outcome())
+                    .toList();
+            for (String entry : expect.audit()) {
+                if (!trail.contains(entry)) {
+                    failures.add("the audit trail has no \"" + entry + "\" (it has " + trail + ")");
+                }
+            }
+        }
     }
 
     /** Phase 3.4: what the model saw in the last turn, and what was stored for the conversation. */

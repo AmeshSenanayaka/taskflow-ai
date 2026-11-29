@@ -64,7 +64,7 @@ class TaskRepositoryIntegrationTest extends AbstractIntegrationTest {
     void flywayMigrationsWereApplied() {
         List<String> versions = jdbcTemplate.queryForList(
                 "SELECT version FROM flyway_schema_history WHERE success ORDER BY installed_rank", String.class);
-        assertThat(versions).containsExactly("1", "2", "3", "4", "5");
+        assertThat(versions).containsExactly("1", "2", "3", "4", "5", "6");
 
         // V3 hands the pre-Phase-3 preferences row to the demo user alice.
         Integer alicePreferences = jdbcTemplate.queryForObject(
@@ -125,6 +125,16 @@ class TaskRepositoryIntegrationTest extends AbstractIntegrationTest {
 
         Page<Task> byDescription = find(new TaskFilter(null, null, null, null, null, "backlog"), TaskSort.defaultSort(), 0, 10);
         assertThat(byDescription.getContent()).extracting(Task::getTitle).containsExactly("Plan sprint");
+    }
+
+    @Test
+    void searchMatchesEveryWordIgnoringQuotesPunctuationOrderAndFillerWords() {
+        for (String search : List.of("\"write the phase 0 ARTICLE\".", "article, phase", "my task called \"Write Phase 0 article\"")) {
+            Page<Task> page = find(new TaskFilter(null, null, null, null, null, search), TaskSort.defaultSort(), 0, 10);
+            assertThat(page.getContent()).as(search).extracting(Task::getTitle).containsExactly("Write Phase 0 article");
+        }
+        Page<Task> none = find(new TaskFilter(null, null, null, null, null, "phase 0 slides"), TaskSort.defaultSort(), 0, 10);
+        assertThat(none.getContent()).isEmpty();
     }
 
     @Test

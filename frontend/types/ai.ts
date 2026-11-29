@@ -35,12 +35,34 @@ export interface ChatRequest {
   message: string;
 }
 
+/**
+ * Phase 3.5: changes the assistant prepared that wait for the user's approval (a delete, or more than 3 changes in
+ * one message). Approving applies exactly these changes, once.
+ */
 export interface PendingConfirmation {
   confirmationId: string;
-  operation: "DELETE_TASK";
-  taskId: string;
-  taskTitle: string;
+  operation: "DELETE_TASK" | "BULK_CHANGE";
+  /** e.g. "4 task changes" or "Delete \"Old draft\"". */
+  summary?: string;
+  /** One line per change. */
+  changes?: string[];
+  /** DELETE_TASK only. */
+  taskId?: string | null;
+  taskTitle?: string | null;
   expiresAt: string;
+}
+
+/** GET /api/ai/audit — one entry of the AI audit trail (Phase 3.5). */
+export interface AuditEvent {
+  createdAt: string;
+  type: "REQUEST" | "AGENT" | "TOOL" | "GUARDRAIL" | "BUDGET" | "APPROVAL" | "CHANGE";
+  name: string;
+  outcome: string;
+  detail: string | null;
+  durationMs: number | null;
+  tokens: number | null;
+  conversationId: string | null;
+  requestId: string | null;
 }
 
 export interface ToolCallInfo {

@@ -3,6 +3,9 @@ package com.taskflow.ai.orchestration;
 import com.taskflow.ai.dto.AgentCallInfo;
 import com.taskflow.ai.dto.DailyPlan;
 import com.taskflow.ai.dto.ToolCallInfo;
+import com.taskflow.ai.governance.ExecutionBudget;
+import com.taskflow.ai.governance.ExecutionBudgetExceededException;
+import com.taskflow.ai.governance.TaskOperation;
 import com.taskflow.ai.tool.MutatesTasks;
 import com.taskflow.ai.tool.TaskTools;
 import com.taskflow.dto.response.TaskResponse;
@@ -16,6 +19,7 @@ import dev.langchain4j.model.output.TokenUsage;
 import dev.langchain4j.service.tool.ToolExecution;
 import lombok.extern.slf4j.Slf4j;
 
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -84,6 +88,37 @@ public class AgentRunRecorder implements AgentListener {
         private String pendingDraft;
         /** Rejected answer -> repaired answer, for every repair of this request that succeeded. */
         private final Map<String, String> repairs = new LinkedHashMap<>();
+        /** Phase 3.5: the message's execution budget (null: none), and when the message started. */
+        private ExecutionBudget budget;
+        private final long startedNanos = System.nanoTime();
+        /** Phase 3.5: task changes applied in this request, described for the user, in order. */
+        private final List<String> applied = new ArrayList<>();
+        /** Phase 3.5: task changes held back for the user's approval, in order. */
+        private final List<TaskOperation> deferred = new ArrayList<>();
+        /** Phase 3.5: every tool call with its arguments, for the audit trail. */
+        private final List<ToolAudit> toolAudits = new ArrayList<>();
+        /** Why the task rules refused a change in this request, in order (shown by the safe fallback). */
+        private final List<String> refusals = new ArrayList<>();
+
+        public int writes() {
+            return writes;
+        }
+
+        public List<String> applied() {
+            return List.copyOf(applied);
+        }
+
+        public List<TaskOperation> deferred() {
+            return List.copyOf(deferred);
+        }
+
+        public List<ToolAudit> toolAudits() {
+            return List.copyOf(toolAudits);
+        }
+
+        public List<String> refusals() {
+            return List.copyOf(refusals);
+        }
 
         public List<String> guardrails() {
             return List.copyOf(guardrails);
@@ -122,6 +157,23 @@ public class AgentRunRecorder implements AgentListener {
         }
     }
 
+    /**
+     * Records why the task rules refused a change (for example a past due date or a duplicate title). The reason is
+     * the rule's own message, written for the user, so the safe fallback can still say what went wrong.
+     */
+    public static void recordRefusal(String reason) {
+        Run run = CURRENT.get();
+        if (run != null && reason != null && !reason.isBlank() && !run.refusals.contains(reason)) {
+            run.refusals.add(reason);
+        }
+    }
+
+    /** The rule refusals of the current request, in order; empty when no request is recorded. */
+    public static List<String> refusals() {
+        Run run = CURRENT.get();
+        return run == null ? List.of() : List.copyOf(run.refusals);
+    }
+
     /** Task changes made so far in the current request, or -1 when no request is recorded (no write limit then). */
     public static int writesSoFar() {
         Run run = CURRENT.get();
@@ -130,11 +182,89 @@ public class AgentRunRecorder implements AgentListener {
 
     /** Counts a task change that succeeded; rejected or failed writes do not use up the write limit. */
     public static void recordWrite() {
+        recordWrite(null);
+    }
+
+    /**
+     * Counts a task change that succeeded and marks the request as having changed data (Phase 3.5: only real writes
+     * count, so a change held for approval does not report {@code dataChanged}).
+     *
+     * @param description what was changed, for a stopped message's report, or null
+     */
+    public static void recordWrite(String description) {
         Run run = CURRENT.get();
         if (run != null) {
             run.writes++;
+            run.dataChanged = true;
             run.taskSnapshot = null;
+            if (description != null) {
+                run.applied.add(description);
+            }
         }
+    }
+
+    /**
+     * Holds a task change for the user's approval (Phase 3.5).
+     *
+     * @return false when no request is recorded (nowhere to hold it)
+     */
+    public static boolean defer(TaskOperation operation) {
+        Run run = CURRENT.get();
+        if (run == null) {
+            return false;
+        }
+        run.deferred.add(operation);
+        return true;
+    }
+
+    /**
+     * Whether this exact change already waits for approval in the current request. A model that calls the same
+     * tool again (or a planner that asks the agent again) must not add the same change to the approval twice.
+     */
+    public static boolean isDeferred(TaskOperation operation) {
+        Run run = CURRENT.get();
+        return run != null && run.deferred.contains(operation);
+    }
+
+    /** Changes held for approval in the current request so far. */
+    public static int deferredCount() {
+        Run run = CURRENT.get();
+        return run == null ? 0 : run.deferred.size();
+    }
+
+    /** Starts recording for the current thread with an execution budget (Phase 3.5). Pair with {@link #close()}. */
+    public static Run open(ExecutionBudget budget) {
+        Run run = open();
+        run.budget = budget;
+        return run;
+    }
+
+    /**
+     * Called before every model call of the current request: refuses the call when the message's budget is spent.
+     *
+     * @throws ExecutionBudgetExceededException when the budget is spent
+     */
+    static void beforeLlmCall() {
+        Run run = CURRENT.get();
+        if (run == null || run.budget == null) {
+            return;
+        }
+        int tokens = run.tokenUsage == null || run.tokenUsage.totalTokenCount() == null ? 0 : run.tokenUsage.totalTokenCount();
+        String limit = run.budget.exceededBy(run.llmCalls, tokens,
+                Duration.ofNanos(System.nanoTime() - run.startedNanos));
+        if (limit != null) {
+            log.warn("budget.exceeded limit={} llmCalls={} tokens={}", limit, run.llmCalls, tokens);
+            throw new ExecutionBudgetExceededException(limit);
+        }
+    }
+
+    /**
+     * A tool call as the audit trail records it.
+     *
+     * @param error the error message the model received when the call failed, else null
+     */
+    public record ToolAudit(String agent, String name, String arguments, boolean success, long durationMs,
+                            String error) {
     }
 
     /**
@@ -334,11 +464,17 @@ public class AgentRunRecorder implements AgentListener {
         Run run = CURRENT.get();
         if (run != null) {
             run.toolCalls.add(new ToolCallInfo(name, durationMs, success));
-            if (success && MUTATING_TOOLS.contains(name)) {
-                run.dataChanged = true;
-            }
+            // Phase 3.5: dataChanged is set by the tools when a write really happened (recordWrite), not by a
+            // successful call of a mutating tool: a change held for approval succeeds but changes nothing.
+            run.toolAudits.add(new ToolAudit(event.agentInstance().name(), name, execution.request().arguments(),
+                    success, durationMs, success ? null : execution.result()));
         }
-        log.info("tool.executed agent={} tool={} durationMs={} success={}",
-                event.agentInstance().name(), name, durationMs, success);
+        if (success) {
+            log.info("tool.executed agent={} tool={} durationMs={} success=true",
+                    event.agentInstance().name(), name, durationMs);
+        } else {
+            log.info("tool.executed agent={} tool={} durationMs={} success=false error={}",
+                    event.agentInstance().name(), name, durationMs, execution.result());
+        }
     }
 }

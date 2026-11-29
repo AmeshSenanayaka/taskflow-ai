@@ -342,4 +342,46 @@ describe("AssistantChat", () => {
       await waitFor(() => expect(mockedApi.startConversation).toHaveBeenCalledWith("agent"));
     });
   });
+
+  describe("prepared changes (Phase 3.5)", () => {
+    const bulk = {
+      confirmationId: "conf-bulk",
+      operation: "BULK_CHANGE" as const,
+      summary: "4 task changes",
+      changes: ['Update "A": priority HIGH', 'Update "B": priority HIGH', 'Update "C": priority HIGH', 'Update "D": priority HIGH'],
+      expiresAt: "2026-11-09T03:35:00Z",
+    };
+
+    it("shows every prepared change and applies them only when approved", async () => {
+      mockedApi.chat.mockResolvedValueOnce(reply({ message: "Four changes wait for your approval.", pendingConfirmation: bulk }));
+      mockedApi.approve.mockResolvedValue(
+        reply({ message: "Done: four changes.", dataChanged: true, status: "APPROVED" as never }),
+      );
+      renderWithProviders(<AssistantChat />);
+
+      const user = await typeAndSend("Set all four to high");
+      const card = await screen.findByTestId("confirmation-card");
+      expect(card).toHaveTextContent("Apply 4 task changes?");
+      expect(card).toHaveTextContent('Update "D": priority HIGH');
+
+      await user.click(screen.getByRole("button", { name: "Approve changes" }));
+
+      await waitFor(() => expect(mockedApi.approve).toHaveBeenCalledWith("conf-bulk", "conv-1234567"));
+      expect(await screen.findByText("Applied")).toBeInTheDocument();
+    });
+
+    it("says nothing was changed when a rule refuses the approved changes", async () => {
+      mockedApi.chat.mockResolvedValueOnce(reply({ message: "Waiting for approval.", pendingConfirmation: bulk }));
+      mockedApi.approve.mockResolvedValue(
+        reply({ message: "Nothing was changed: due date in the past.", dataChanged: false, status: "FAILED" as never }),
+      );
+      renderWithProviders(<AssistantChat />);
+
+      const user = await typeAndSend("Set all four to high");
+      await screen.findByTestId("confirmation-card");
+      await user.click(screen.getByRole("button", { name: "Approve changes" }));
+
+      expect(await screen.findByText("Not applied: nothing was changed")).toBeInTheDocument();
+    });
+  });
 });

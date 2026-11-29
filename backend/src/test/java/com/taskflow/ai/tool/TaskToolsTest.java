@@ -22,6 +22,7 @@ import java.lang.reflect.Parameter;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.Arrays;
+import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.UnaryOperator;
@@ -54,8 +55,18 @@ class TaskToolsTest {
     @BeforeEach
     void signIn() {
         taskTools = new TaskTools(taskService, preferencesService, currentUser,
-                new com.taskflow.ai.guardrail.GuardrailProperties(true, 10, 1));
+                new com.taskflow.ai.guardrail.GuardrailProperties(true, 10, 1),
+                com.taskflow.ai.governance.GovernanceProperties.defaults(),
+                new com.taskflow.ai.governance.TaskOperationExecutor(taskService));
         lenient().when(currentUser.userId()).thenReturn(USER);
+        // Phase 3.5: write tools read the task first (its title labels the change and proves it is the caller's).
+        lenient().when(taskService.getById(eq(USER), any(UUID.class))).thenAnswer(invocation -> task(invocation.getArgument(1)));
+    }
+
+    private static com.taskflow.dto.response.TaskResponse task(UUID id) {
+        java.time.Instant now = java.time.Instant.parse("2026-11-09T03:30:00Z");
+        return new com.taskflow.dto.response.TaskResponse(id, "Task " + id.toString().substring(0, 4), null,
+                TaskPriority.MEDIUM, TaskStatus.TODO, null, now, now, null, null);
     }
 
     @Test
@@ -142,7 +153,7 @@ class TaskToolsTest {
         taskTools.getTaskById(taskId);
         taskTools.updateTaskStatus(taskId, "COMPLETED");
 
-        verify(taskService).getById(USER, taskId);
+        verify(taskService, org.mockito.Mockito.atLeastOnce()).getById(USER, taskId);
         verify(taskService).updateStatus(USER, taskId, TaskStatus.COMPLETED);
     }
 
@@ -170,7 +181,9 @@ class TaskToolsTest {
     @Test
     void aMessageCanChangeAtMostTheConfiguredNumberOfTasks() {
         TaskTools limited = new TaskTools(taskService, preferencesService, currentUser,
-                new com.taskflow.ai.guardrail.GuardrailProperties(true, 2, 1));
+                new com.taskflow.ai.guardrail.GuardrailProperties(true, 2, 1),
+                com.taskflow.ai.governance.GovernanceProperties.defaults(),
+                new com.taskflow.ai.governance.TaskOperationExecutor(taskService));
         com.taskflow.ai.orchestration.AgentRunRecorder.Run run = com.taskflow.ai.orchestration.AgentRunRecorder.open();
         try {
             limited.updateTaskStatus(UUID.randomUUID(), "COMPLETED");
@@ -188,7 +201,9 @@ class TaskToolsTest {
     @Test
     void writesThatFailDoNotUseUpTheWriteLimit() {
         TaskTools limited = new TaskTools(taskService, preferencesService, currentUser,
-                new com.taskflow.ai.guardrail.GuardrailProperties(true, 1, 1));
+                new com.taskflow.ai.guardrail.GuardrailProperties(true, 1, 1),
+                com.taskflow.ai.governance.GovernanceProperties.defaults(),
+                new com.taskflow.ai.governance.TaskOperationExecutor(taskService));
         UUID missing = UUID.randomUUID();
         // First call: the task does not exist; second call: the change succeeds.
         when(taskService.updateStatus(eq(USER), any(UUID.class), eq(TaskStatus.COMPLETED)))
@@ -205,5 +220,104 @@ class TaskToolsTest {
         } finally {
             com.taskflow.ai.orchestration.AgentRunRecorder.close();
         }
+    }
+
+    // ----------------------------------------------------------------------------- Phase 3.5 approval policy
+
+    @Test
+    void theSameChangeAskedForTwiceWaitsForApprovalOnce() {
+        com.taskflow.ai.orchestration.AgentRunRecorder.Run run = com.taskflow.ai.orchestration.AgentRunRecorder.open();
+        try {
+            UUID taskId = UUID.randomUUID();
+            taskTools.deleteTask(taskId);
+            TaskTools.WriteResult again = taskTools.deleteTask(taskId);
+
+            assertThat(again.status()).isEqualTo(TaskTools.WriteResult.AWAITING_APPROVAL);
+            assertThat(again.message()).startsWith("Already prepared");
+            assertThat(run.deferred()).hasSize(1);
+        } finally {
+            com.taskflow.ai.orchestration.AgentRunRecorder.close();
+        }
+    }
+
+    @Test
+    void aDeleteAlwaysWaitsForApprovalAndDeletesNothing() {
+        com.taskflow.ai.orchestration.AgentRunRecorder.Run run = com.taskflow.ai.orchestration.AgentRunRecorder.open();
+        try {
+            TaskTools.WriteResult result = taskTools.deleteTask(UUID.randomUUID());
+
+            assertThat(result.status()).isEqualTo(TaskTools.WriteResult.AWAITING_APPROVAL);
+            assertThat(run.deferred()).singleElement()
+                    .satisfies(operation -> assertThat(operation.kind())
+                            .isEqualTo(com.taskflow.ai.governance.TaskOperation.Kind.DELETE));
+            assertThat(run.dataChanged()).isFalse();
+            assertThat(run.guardrails()).contains(com.taskflow.ai.guardrail.GuardrailCodes.APPROVAL_REQUIRED);
+            org.mockito.Mockito.verify(taskService, org.mockito.Mockito.never()).delete(any(), any());
+        } finally {
+            com.taskflow.ai.orchestration.AgentRunRecorder.close();
+        }
+    }
+
+    @Test
+    void changesBeyondTheThresholdWaitForApprovalInOrder() {
+        com.taskflow.ai.orchestration.AgentRunRecorder.Run run = com.taskflow.ai.orchestration.AgentRunRecorder.open();
+        try {
+            for (int i = 0; i < 3; i++) {
+                assertThat(taskTools.updateTaskStatus(UUID.randomUUID(), "COMPLETED").status())
+                        .isEqualTo(TaskTools.WriteResult.DONE);
+            }
+            TaskTools.WriteResult fourth = taskTools.updateTaskStatus(UUID.randomUUID(), "COMPLETED");
+
+            assertThat(fourth.status()).isEqualTo(TaskTools.WriteResult.AWAITING_APPROVAL);
+            assertThat(run.writes()).isEqualTo(3);
+            assertThat(run.deferred()).hasSize(1);
+            assertThat(run.dataChanged()).isTrue();
+            org.mockito.Mockito.verify(taskService, org.mockito.Mockito.times(3))
+                    .updateStatus(eq(USER), any(UUID.class), eq(TaskStatus.COMPLETED));
+        } finally {
+            com.taskflow.ai.orchestration.AgentRunRecorder.close();
+        }
+    }
+
+    @Test
+    void aBulkChangeAboveTheThresholdWaitsForApprovalAsAWhole() {
+        com.taskflow.ai.orchestration.AgentRunRecorder.Run run = com.taskflow.ai.orchestration.AgentRunRecorder.open();
+        try {
+            List<TaskTools.TaskUpdate> changes = java.util.stream.IntStream.range(0, 4)
+                    .mapToObj(i -> new TaskTools.TaskUpdate(UUID.randomUUID().toString(), "HIGH", null, null)).toList();
+
+            TaskTools.BulkWriteResult result = taskTools.updateTasks(changes);
+
+            assertThat(result.results()).allMatch(r -> TaskTools.WriteResult.AWAITING_APPROVAL.equals(r.status()));
+            assertThat(run.deferred()).hasSize(4);
+            assertThat(run.writes()).isZero();
+            org.mockito.Mockito.verify(taskService, org.mockito.Mockito.never()).patch(any(), any(), any());
+        } finally {
+            com.taskflow.ai.orchestration.AgentRunRecorder.close();
+        }
+    }
+
+    @Test
+    void aSmallBulkChangeIsAppliedAtOnce() {
+        com.taskflow.ai.orchestration.AgentRunRecorder.Run run = com.taskflow.ai.orchestration.AgentRunRecorder.open();
+        try {
+            TaskTools.BulkWriteResult result = taskTools.updateTasks(List.of(
+                    new TaskTools.TaskUpdate(UUID.randomUUID().toString(), "HIGH", null, null),
+                    new TaskTools.TaskUpdate(UUID.randomUUID().toString(), null, "COMPLETED", null)));
+
+            assertThat(result.results()).allMatch(r -> TaskTools.WriteResult.DONE.equals(r.status()));
+            assertThat(run.writes()).isEqualTo(2);
+            assertThat(run.deferred()).isEmpty();
+        } finally {
+            com.taskflow.ai.orchestration.AgentRunRecorder.close();
+        }
+    }
+
+    @Test
+    void withoutARecordedRequestADeleteIsRefusedNotPerformed() {
+        assertThatThrownBy(() -> taskTools.deleteTask(UUID.randomUUID()))
+                .isInstanceOf(ToolExecutionException.class)
+                .hasMessageContaining("approval");
+        org.mockito.Mockito.verify(taskService, org.mockito.Mockito.never()).delete(any(), any());
     }
 }

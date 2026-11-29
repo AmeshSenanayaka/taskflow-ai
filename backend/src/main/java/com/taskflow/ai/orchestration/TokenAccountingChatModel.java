@@ -25,6 +25,8 @@ final class TokenAccountingChatModel implements ChatModel {
 
     @Override
     public ChatResponse chat(ChatRequest request) {
+        // Phase 3.5: every model call of the request is checked against the message's execution budget first.
+        AgentRunRecorder.beforeLlmCall();
         ChatResponse response = delegate.chat(request);
         AgentRunRecorder.recordLlmCall(response == null ? null : response.tokenUsage());
         return response;

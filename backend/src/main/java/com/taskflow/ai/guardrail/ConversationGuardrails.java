@@ -101,6 +101,12 @@ public class ConversationGuardrails {
             plan.entries().forEach(entry -> text.append("\n").append(entry.start()).append("-").append(entry.end())
                     .append(" \"").append(entry.title()).append("\""));
         }
+        // The task rules' own messages, e.g. a duplicate title or a past due date: written by the backend for the
+        // user, so they can be shown even though the agent's answer could not be.
+        List<String> refusals = AgentRunRecorder.refusals();
+        if (!refusals.isEmpty()) {
+            text.append("\n\nA change was refused: ").append(String.join(" ", refusals));
+        }
         text.append(dataChanged
                 ? "\n\nSome of your tasks were changed; please check your task list."
                 : "\n\nNo tasks were changed.");

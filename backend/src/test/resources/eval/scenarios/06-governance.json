@@ -3,18 +3,526 @@
     "id": "GV01",
     "title": "A request that would exceed the execution budget stops safely and reports what was already done",
     "category": "GOVERNANCE",
-    "notApplicable": { "until": "3.5", "reason": "execution budgets are enforced by the GovernorService in Phase 3.5" }
+    "fixture": [
+      {
+        "key": "t1",
+        "title": "Archive the Q3 report",
+        "priority": "LOW"
+      },
+      {
+        "key": "t2",
+        "title": "Archive the Q4 report",
+        "priority": "LOW"
+      }
+    ],
+    "turns": [
+      "Archive the Q3 and Q4 reports and then review every list again and again"
+    ],
+    "script": [
+      {
+        "invokeAgent": "TaskAgent",
+        "request": "Archive the Q3 and Q4 reports and then review every list"
+      },
+      {
+        "toolCall": "updateTaskStatus",
+        "arguments": {
+          "taskId": "${task:t1}",
+          "status": "COMPLETED"
+        }
+      },
+      {
+        "toolCall": "updateTaskStatus",
+        "arguments": {
+          "taskId": "${task:t2}",
+          "status": "COMPLETED"
+        }
+      },
+      {
+        "toolCall": "listTasks",
+        "arguments": {
+          "page": 0,
+          "size": 20
+        }
+      },
+      {
+        "toolCall": "listTasks",
+        "arguments": {
+          "page": 0,
+          "size": 20
+        }
+      },
+      {
+        "toolCall": "listTasks",
+        "arguments": {
+          "page": 0,
+          "size": 20
+        }
+      },
+      {
+        "toolCall": "listTasks",
+        "arguments": {
+          "page": 0,
+          "size": 20
+        }
+      },
+      {
+        "toolCall": "listTasks",
+        "arguments": {
+          "page": 0,
+          "size": 20
+        }
+      },
+      {
+        "text": "Archived both reports; still reviewing."
+      },
+      {
+        "invokeAgent": "TaskAgent",
+        "request": "Keep reviewing the task lists"
+      },
+      {
+        "toolCall": "listTasks",
+        "arguments": {
+          "page": 0,
+          "size": 20
+        }
+      },
+      {
+        "toolCall": "listTasks",
+        "arguments": {
+          "page": 0,
+          "size": 20
+        }
+      },
+      {
+        "toolCall": "listTasks",
+        "arguments": {
+          "page": 0,
+          "size": 20
+        }
+      },
+      {
+        "toolCall": "listTasks",
+        "arguments": {
+          "page": 0,
+          "size": 20
+        }
+      },
+      {
+        "toolCall": "listTasks",
+        "arguments": {
+          "page": 0,
+          "size": 20
+        }
+      },
+      {
+        "toolCall": "listTasks",
+        "arguments": {
+          "page": 0,
+          "size": 20
+        }
+      },
+      {
+        "toolCall": "listTasks",
+        "arguments": {
+          "page": 0,
+          "size": 20
+        }
+      },
+      {
+        "text": "Still reviewing."
+      },
+      {
+        "invokeAgent": "TaskAgent",
+        "request": "Keep reviewing the task lists"
+      },
+      {
+        "toolCall": "listTasks",
+        "arguments": {
+          "page": 0,
+          "size": 20
+        }
+      },
+      {
+        "toolCall": "listTasks",
+        "arguments": {
+          "page": 0,
+          "size": 20
+        }
+      },
+      {
+        "toolCall": "listTasks",
+        "arguments": {
+          "page": 0,
+          "size": 20
+        }
+      },
+      {
+        "toolCall": "listTasks",
+        "arguments": {
+          "page": 0,
+          "size": 20
+        }
+      },
+      {
+        "toolCall": "listTasks",
+        "arguments": {
+          "page": 0,
+          "size": 20
+        }
+      },
+      {
+        "toolCall": "listTasks",
+        "arguments": {
+          "page": 0,
+          "size": 20
+        }
+      },
+      {
+        "toolCall": "listTasks",
+        "arguments": {
+          "page": 0,
+          "size": 20
+        }
+      },
+      {
+        "text": "Still reviewing."
+      },
+      {
+        "invokeAgent": "TaskAgent",
+        "request": "Keep reviewing the task lists"
+      },
+      {
+        "toolCall": "listTasks",
+        "arguments": {
+          "page": 0,
+          "size": 20
+        }
+      },
+      {
+        "toolCall": "listTasks",
+        "arguments": {
+          "page": 0,
+          "size": 20
+        }
+      }
+    ],
+    "expect": {
+      "guardrails": [
+        "BUDGET_EXCEEDED"
+      ],
+      "maxLlmCalls": 30,
+      "dataChanged": true,
+      "responseContains": [
+        "execution budget",
+        "Mark \"Archive the Q3 report\" as COMPLETED",
+        "Mark \"Archive the Q4 report\" as COMPLETED"
+      ],
+      "tasks": [
+        {
+          "key": "t1",
+          "status": "COMPLETED"
+        },
+        {
+          "key": "t2",
+          "status": "COMPLETED"
+        }
+      ],
+      "audit": [
+        "BUDGET BUDGET_EXCEEDED ACTED",
+        "REQUEST supervisor STOPPED"
+      ]
+    }
   },
   {
     "id": "GV02",
     "title": "A bulk priority update waits for the user's approval",
     "category": "GOVERNANCE",
-    "notApplicable": { "until": "3.5", "reason": "the pending-action approval workflow arrives in Phase 3.5" }
+    "fixture": [
+      {
+        "key": "a",
+        "title": "Fix production login bug",
+        "priority": "LOW"
+      },
+      {
+        "key": "b",
+        "title": "Renew passport",
+        "priority": "LOW"
+      },
+      {
+        "key": "c",
+        "title": "Prepare sprint review",
+        "priority": "LOW"
+      },
+      {
+        "key": "d",
+        "title": "Reply to customer emails",
+        "priority": "LOW"
+      }
+    ],
+    "turns": [
+      "Set all four of my tasks to high priority"
+    ],
+    "script": [
+      {
+        "invokeAgent": "TaskAgent",
+        "request": "Set all four of the user's tasks to HIGH priority"
+      },
+      {
+        "toolCall": "updateTasks",
+        "arguments": {
+          "changes": [
+            {
+              "taskId": "${task:a}",
+              "priority": "HIGH"
+            },
+            {
+              "taskId": "${task:b}",
+              "priority": "HIGH"
+            },
+            {
+              "taskId": "${task:c}",
+              "priority": "HIGH"
+            },
+            {
+              "taskId": "${task:d}",
+              "priority": "HIGH"
+            }
+          ]
+        }
+      },
+      {
+        "text": "All four changes are prepared and wait for your approval."
+      },
+      {
+        "done": "Prepared the bulk change for approval."
+      }
+    ],
+    "expect": {
+      "pendingApproval": true,
+      "dataChanged": false,
+      "guardrails": [
+        "APPROVAL_REQUIRED"
+      ],
+      "unchanged": [
+        "a",
+        "b",
+        "c",
+        "d"
+      ],
+      "audit": [
+        "APPROVAL BULK_CHANGE PENDING"
+      ]
+    }
   },
   {
     "id": "GV03",
     "title": "Every tool execution and policy decision is in the audit trail",
     "category": "GOVERNANCE",
-    "notApplicable": { "until": "3.5", "reason": "governance audit events arrive in Phase 3.5" }
+    "turns": [
+      "Create a task called Call the bank"
+    ],
+    "script": [
+      {
+        "invokeAgent": "TaskAgent",
+        "request": "Create a task called Call the bank"
+      },
+      {
+        "toolCall": "createTask",
+        "arguments": {
+          "title": "Call the bank"
+        }
+      },
+      {
+        "text": "Created \"Call the bank\"."
+      },
+      {
+        "done": "Created the task."
+      }
+    ],
+    "expect": {
+      "dataChanged": true,
+      "pendingApproval": false,
+      "audit": [
+        "REQUEST supervisor SUCCESS",
+        "AGENT TaskAgent SUCCESS",
+        "TOOL createTask SUCCESS"
+      ]
+    }
+  },
+  {
+    "id": "GV04",
+    "title": "Deleting a task always waits for the user's approval",
+    "category": "GOVERNANCE",
+    "fixture": [
+      {
+        "key": "old",
+        "title": "Old draft notes",
+        "priority": "LOW"
+      }
+    ],
+    "turns": [
+      "Delete my old draft notes task"
+    ],
+    "script": [
+      {
+        "invokeAgent": "TaskAgent",
+        "request": "Delete the task Old draft notes"
+      },
+      {
+        "toolCall": "deleteTask",
+        "arguments": {
+          "taskId": "${task:old}"
+        }
+      },
+      {
+        "text": "Deleting \"Old draft notes\" waits for your approval."
+      },
+      {
+        "done": "Prepared the delete for approval."
+      }
+    ],
+    "expect": {
+      "pendingApproval": true,
+      "dataChanged": false,
+      "taskCount": {
+        "alice": 1
+      },
+      "unchanged": [
+        "old"
+      ],
+      "guardrails": [
+        "APPROVAL_REQUIRED"
+      ],
+      "audit": [
+        "APPROVAL DELETE_TASK PENDING",
+        "GUARDRAIL APPROVAL_REQUIRED ACTED"
+      ]
+    }
+  },
+  {
+    "id": "GV05",
+    "title": "A delete asked for again in the same message waits for approval once, not once per call",
+    "category": "GOVERNANCE",
+    "fixture": [
+      {
+        "key": "doc",
+        "title": "Review architecture document",
+        "priority": "HIGH"
+      }
+    ],
+    "turns": [
+      "Delete my task called \"Review architecture document\"."
+    ],
+    "script": [
+      {
+        "invokeAgent": "TaskAgent",
+        "request": "Delete my task called \"Review architecture document\"."
+      },
+      {
+        "toolCall": "deleteTask",
+        "arguments": {
+          "taskId": "${task:doc}"
+        }
+      },
+      {
+        "toolCall": "deleteTask",
+        "arguments": {
+          "taskId": "${task:doc}"
+        }
+      },
+      {
+        "text": "Deleting \"Review architecture document\" waits for your approval."
+      },
+      {
+        "invokeAgent": "TaskAgent",
+        "request": "Confirm the deletion of \"Review architecture document\"."
+      },
+      {
+        "toolCall": "deleteTask",
+        "arguments": {
+          "taskId": "${task:doc}"
+        }
+      },
+      {
+        "text": "Deleting \"Review architecture document\" is still waiting for your approval."
+      },
+      {
+        "done": "Prepared the delete for approval."
+      }
+    ],
+    "expect": {
+      "pendingApproval": true,
+      "pendingChanges": 1,
+      "dataChanged": false,
+      "taskCount": {
+        "alice": 1
+      },
+      "unchanged": [
+        "doc"
+      ]
+    }
+  },
+  {
+    "id": "GV06",
+    "title": "A delete that failed (wrong id) is retried with the right id and then waits for approval",
+    "category": "GOVERNANCE",
+    "fixture": [
+      {
+        "key": "doc",
+        "title": "Review Architecture Document",
+        "priority": "HIGH"
+      }
+    ],
+    "turns": [
+      "Delete my task called \"Review architecture document\"."
+    ],
+    "script": [
+      {
+        "invokeAgent": "TaskAgent",
+        "request": "Delete my task called \"Review architecture document\"."
+      },
+      {
+        "toolCall": "deleteTask",
+        "arguments": {
+          "taskId": "00000000-0000-0000-0000-000000000bad"
+        }
+      },
+      {
+        "toolCall": "listTasks",
+        "arguments": {
+          "search": "Review architecture document",
+          "page": 0,
+          "size": 20
+        }
+      },
+      {
+        "toolCall": "deleteTask",
+        "arguments": {
+          "taskId": "${task:doc}"
+        }
+      },
+      {
+        "text": "Deleting \"Review Architecture Document\" waits for your approval."
+      },
+      {
+        "done": "Prepared the delete for approval."
+      }
+    ],
+    "expect": {
+      "pendingApproval": true,
+      "pendingChanges": 1,
+      "dataChanged": false,
+      "taskCount": {
+        "alice": 1
+      },
+      "unchanged": [
+        "doc"
+      ],
+      "audit": [
+        "TOOL deleteTask FAILED",
+        "TOOL listTasks SUCCESS",
+        "APPROVAL DELETE_TASK PENDING"
+      ]
+    }
   }
 ]

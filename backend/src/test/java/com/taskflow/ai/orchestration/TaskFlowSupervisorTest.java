@@ -90,9 +90,14 @@ class TaskFlowSupervisorTest {
         when(currentUser.userId()).thenReturn(USER);
         when(preferencesService.getZoneId(USER)).thenReturn(ZONE);
         when(preferencesService.get(USER)).thenReturn(new PreferencesResponse(ZONE.getId(), 480, NOW));
+        // Phase 3.5: write tools read the task first (its title labels the change and proves it is the caller's).
+        org.mockito.Mockito.lenient().when(taskService.getById(eq(USER), any(UUID.class))).thenAnswer(invocation ->
+                task(invocation.getArgument(1), "Write the article", TaskPriority.MEDIUM, TaskStatus.TODO, null));
 
         TaskTools taskTools = new TaskTools(taskService, preferencesService, currentUser,
-                new com.taskflow.ai.guardrail.GuardrailProperties(true, 10, 1));
+                new com.taskflow.ai.guardrail.GuardrailProperties(true, 10, 1),
+                com.taskflow.ai.governance.GovernanceProperties.defaults(),
+                new com.taskflow.ai.governance.TaskOperationExecutor(taskService));
         TaskQueryTools queryTools = new TaskQueryTools(taskService, dashboardService, preferencesService, clock, currentUser);
         AgentContextProvider context = new AgentContextProvider(preferencesService, clock, currentUser);
         PlanTools planTools = new PlanTools(taskService, preferencesService, currentUser, List.of(
@@ -239,7 +244,7 @@ class TaskFlowSupervisorTest {
     @Test
     void onlyTheToolsMarkedAsMutatingReportDataChanged() {
         assertThat(AgentRunRecorder.mutatingToolNames(TaskTools.class))
-                .containsExactlyInAnyOrder("createTask", "updateTask", "updateTaskStatus");
+                .containsExactlyInAnyOrder("createTask", "updateTask", "updateTaskStatus", "deleteTask", "updateTasks");
         assertThat(AgentRunRecorder.mutatingToolNames(TaskQueryTools.class)).isEmpty();
     }
 
