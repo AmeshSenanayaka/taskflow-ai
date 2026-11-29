@@ -196,12 +196,38 @@ public class TaskTools {
             List<TaskOperation> operations = changes.stream().map(this::toOperation).toList();
             // A bulk request above the threshold is approved as a whole, not applied partly.
             boolean approveAll = governance.enabled() && operations.size() > governance.approvalThreshold();
-            List<WriteResult> results = operations.stream().map(operation -> gate(operation, approveAll)).toList();
-            long waiting = results.stream().filter(result -> WriteResult.AWAITING_APPROVAL.equals(result.status())).count();
-            return new BulkWriteResult(results, waiting == 0 ? "All changes were made."
-                    : waiting + " of " + results.size() + " changes wait for the user's approval. Do not retry them; "
-                    + "tell the user what will change and that they need to approve it.");
+            // Each change is reported on its own: a change refused by a rule must not hide the ones already made
+            // (and must not be reported as "nothing was changed" when earlier changes of the bulk were saved).
+            List<WriteResult> results = operations.stream().map(operation -> attempt(operation, approveAll)).toList();
+            return new BulkWriteResult(results, bulkMessage(results));
         });
+    }
+
+    /** One change of a bulk: its result, or FAILED with the reason the model would have received. */
+    private WriteResult attempt(TaskOperation operation, boolean approveAll) {
+        try {
+            return guarded("updateTasks", () -> gate(operation, approveAll));
+        } catch (ToolExecutionException ex) {
+            return WriteResult.failed(operation.describe(), ex.getMessage());
+        }
+    }
+
+    private static String bulkMessage(List<WriteResult> results) {
+        long done = results.stream().filter(result -> WriteResult.DONE.equals(result.status())).count();
+        long waiting = results.stream().filter(result -> WriteResult.AWAITING_APPROVAL.equals(result.status())).count();
+        long failed = results.stream().filter(result -> WriteResult.FAILED.equals(result.status())).count();
+        if (waiting == 0 && failed == 0) {
+            return "All changes were made.";
+        }
+        List<String> parts = new java.util.ArrayList<>();
+        parts.add(done + " of " + results.size() + " changes were made");
+        if (waiting > 0) {
+            parts.add(waiting + " wait for the user's approval (do not retry them; tell the user to approve them)");
+        }
+        if (failed > 0) {
+            parts.add(failed + " failed and changed nothing (see each result's message)");
+        }
+        return String.join("; ", parts) + ". Tell the user exactly which changes were made and which were not.";
     }
 
     /**
@@ -218,6 +244,8 @@ public class TaskTools {
     public record WriteResult(String status, TaskResponse task, String message) {
         public static final String DONE = "DONE";
         public static final String AWAITING_APPROVAL = "AWAITING_APPROVAL";
+        /** Only in a bulk result: this change was refused and changed nothing; the others are reported separately. */
+        public static final String FAILED = "FAILED";
 
         static WriteResult done(TaskResponse task, String description) {
             return new WriteResult(DONE, task, description);
@@ -227,6 +255,10 @@ public class TaskTools {
             return new WriteResult(AWAITING_APPROVAL, null, "Not done yet: \"" + description.replace("\"", "'")
                     + "\" waits for the user's approval. The user sees an Approve button. Do not retry this change; "
                     + "tell the user what will change and that they need to approve it. Never say it was done.");
+        }
+
+        static WriteResult failed(String description, String reason) {
+            return new WriteResult(FAILED, null, "Not done: \"" + description.replace("\"", "'") + "\". " + reason);
         }
 
         static WriteResult alreadyAwaitingApproval(String description) {

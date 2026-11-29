@@ -159,6 +159,19 @@ substring, so a keyword carrying the user's quotes, a full stop or an extra word
 or the description, ignoring case, order and filler words (a, an, the, my, task, called, titled, …, dropped only when
 other words remain). The task list's search box uses the same filter, so it gains the same behaviour.
 
+## PR #10 review fixes
+
+- **Bulk changes report each result.** `updateTasks` with a few changes applies them one by one; a change refused by
+  a rule used to escape as "Nothing was changed" although earlier changes were saved. Each change now returns
+  `DONE`, `AWAITING_APPROVAL` or `FAILED` (with the reason), and the message says how many were made.
+- **Plan durations: a contrast word is not enough.** The user's number passes only in a sentence that also states one
+  of the plan's real numbers ("you asked for three hours, but only 90 minutes fit"); "five hours, not three" and
+  "only five hours" are caught.
+- **"Task not there" is tied to existence.** A quote from the request passes only next to *no task*, *not found*,
+  *couldn't find/create*, *doesn't exist*, *refused* or *waiting for approval*, not next to any "not"
+  ("(not started yet)" is caught).
+- **The fallback mentions waiting changes**: "N changes wait for your approval below".
+
 ## Configuration
 
 ```yaml

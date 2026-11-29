@@ -110,6 +110,12 @@ public class ConversationGuardrails {
         text.append(dataChanged
                 ? "\n\nSome of your tasks were changed; please check your task list."
                 : "\n\nNo tasks were changed.");
+        // Phase 3.5: changes prepared in this turn still reach the user as an approval card under this answer.
+        int waiting = AgentRunRecorder.deferredCount();
+        if (waiting > 0) {
+            text.append(waiting == 1 ? " 1 change waits" : " " + waiting + " changes wait")
+                    .append(" for your approval below.");
+        }
         return text.toString();
     }
 }

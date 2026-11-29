@@ -134,6 +134,14 @@ class ConversationGuardrailsTest {
     }
 
     @Test
+    void theFallbackSaysWhenChangesWaitForApproval() {
+        AgentRunRecorder.defer(com.taskflow.ai.governance.TaskOperation.delete(REVIEW.id(), REVIEW.title()));
+
+        assertThat(ConversationGuardrails.fallback(null, false))
+                .endsWith("No tasks were changed. 1 change waits for your approval below.");
+    }
+
+    @Test
     void theFallbackSaysWhyTheTaskRulesRefusedAChange() {
         AgentRunRecorder.recordRefusal("You already have an open task called \"Prepare sprint review\".");
 
@@ -154,6 +162,10 @@ class ConversationGuardrailsTest {
                 .extracting(GuardrailViolation::code).containsExactly(GuardrailCodes.OUTPUT_UNKNOWN_TASK);
         assertThat(AnswerGuard.check("Overdue: \"Prepare sprint review\". There is no task called "
                 + "\"Prepare NASA Mars Mission Report\" in your list.", List.of(REVIEW), request, null)).isEmpty();
+        // Any "not" is not enough: the sentence must say the task is not there.
+        assertThat(AnswerGuard.check("Overdue: \"Prepare NASA Mars Mission Report\" (not started yet).",
+                List.of(REVIEW), request, null))
+                .extracting(GuardrailViolation::code).containsExactly(GuardrailCodes.OUTPUT_UNKNOWN_TASK);
         // A change held for approval names a task that does not exist yet.
         assertThat(AnswerGuard.check("Creating \"Call the bank\" is waiting for your approval.", List.of(REVIEW),
                 "Add a task to call the bank", null)).isEmpty();
@@ -173,6 +185,11 @@ class ConversationGuardrailsTest {
                 + "480 available.", List.of(REVIEW), request, plan)).isEmpty();
         assertThat(AnswerGuard.check("You asked for three hours, but only 90 minutes of work fit the plan.",
                 List.of(REVIEW), request, plan)).isEmpty();
+        // A contrast word alone does not make the user's number true: the plan's real number must be stated too.
+        assertThat(AnswerGuard.check("The plan contains five hours of work, not three.", List.of(REVIEW), request, plan))
+                .extracting(GuardrailViolation::code).containsExactly(GuardrailCodes.OUTPUT_PLAN_MISMATCH);
+        assertThat(AnswerGuard.check("The plan contains only five hours of work.", List.of(REVIEW), request, plan))
+                .extracting(GuardrailViolation::code).containsExactly(GuardrailCodes.OUTPUT_PLAN_MISMATCH);
         // Durations outside sentences about the plan are not claims about it.
         assertThat(AnswerGuard.check("Take a 15 minute walk first.", List.of(REVIEW), request, plan)).isEmpty();
     }

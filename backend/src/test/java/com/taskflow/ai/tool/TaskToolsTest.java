@@ -298,6 +298,32 @@ class TaskToolsTest {
     }
 
     @Test
+    void aBulkChangeReportsEachResultWhenARuleRefusesOneOfThem() {
+        UUID refused = UUID.randomUUID();
+        // A bulk entry is an UPDATE operation, applied through TaskService.patch. Lenient: the first change calls
+        // patch with another id and must get the default answer, not a strict-stubbing error.
+        lenient().when(taskService.patch(any(), eq(refused), any()))
+                .thenThrow(new com.taskflow.rules.RuleViolationException(List.of(new com.taskflow.rules.RuleViolation(
+                        "TASK_COMPLETED_IS_FROZEN", "status", "That task is already completed."))));
+        com.taskflow.ai.orchestration.AgentRunRecorder.Run run = com.taskflow.ai.orchestration.AgentRunRecorder.open();
+        try {
+            TaskTools.BulkWriteResult result = taskTools.updateTasks(List.of(
+                    new TaskTools.TaskUpdate(UUID.randomUUID().toString(), "HIGH", null, null),
+                    new TaskTools.TaskUpdate(refused.toString(), null, "COMPLETED", null)));
+
+            // The first change was saved; the result says so instead of "nothing was changed".
+            assertThat(result.results()).extracting(TaskTools.WriteResult::status)
+                    .containsExactly(TaskTools.WriteResult.DONE, TaskTools.WriteResult.FAILED);
+            assertThat(result.results().get(1).message()).contains("already completed");
+            assertThat(result.message()).startsWith("1 of 2 changes were made");
+            assertThat(run.writes()).isEqualTo(1);
+            assertThat(run.dataChanged()).isTrue();
+        } finally {
+            com.taskflow.ai.orchestration.AgentRunRecorder.close();
+        }
+    }
+
+    @Test
     void aSmallBulkChangeIsAppliedAtOnce() {
         com.taskflow.ai.orchestration.AgentRunRecorder.Run run = com.taskflow.ai.orchestration.AgentRunRecorder.open();
         try {

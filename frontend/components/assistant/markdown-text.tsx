@@ -168,12 +168,14 @@ export function MarkdownText({ text }: { text: string }) {
       {blocks.map((block, index) => {
         switch (block.kind) {
           case "heading":
-            return block.level <= 2 ? (
-              <p key={index} role="heading" aria-level={block.level + 2} className="pt-1 text-base font-semibold">
-                {renderInline(block.text)}
-              </p>
-            ) : (
-              <p key={index} role="heading" aria-level={Math.min(6, block.level + 1)} className="pt-1 font-semibold">
+            // Inside a chat bubble the page already has its own headings: # is level 3, ## level 4, and so on.
+            return (
+              <p
+                key={index}
+                role="heading"
+                aria-level={Math.min(6, block.level + 2)}
+                className={block.level <= 2 ? "pt-1 text-base font-semibold" : "pt-1 font-semibold"}
+              >
                 {renderInline(block.text)}
               </p>
             );

@@ -36,9 +36,16 @@ public final class AnswerGuard {
     private static final Pattern TIME_RANGE = Pattern.compile(
             "\\b([01]?\\d|2[0-3]):([0-5]\\d)\\s*(?:-|–|—|to)\\s*([01]?\\d|2[0-3]):([0-5]\\d)\\b");
 
-    /** A sentence that says the quoted task is not there (yet): not found, not created, refused, or waiting. */
-    private static final Pattern NOT_A_TASK = Pattern.compile("(?i)\\b(?:no|not|never|cannot|unable|refused|failed|"
-            + "without|missing|unknown|approval|approve|pending|waiting)\\b|n't\\b");
+    /**
+     * A sentence that says the quoted task is not there (yet): not found, does not exist, not created, refused, or
+     * waiting for approval. Tied to existence, not to any negation: "(not started yet)" does not count.
+     */
+    private static final Pattern NOT_A_TASK = Pattern.compile("(?i)"
+            + "\\bno\\s+(?:such\\s+)?(?:task|tasks|matching)\\b"
+            + "|\\b(?:not|never)\\s+(?:be\\s+)?(?:found|find|exist|exists|created|create|locate|in\\s+your)\\b"
+            + "|n't\\s+(?:be\\s+)?(?:find|found|exist|exists|create|created|locate|have|see)\\b"
+            + "|\\b(?:cannot|unable\\s+to)\\s+(?:find|create|locate)\\b"
+            + "|\\b(?:refused|rejected|approval|approve|waiting)\\b");
 
     /** A sentence that sets the user's requested duration against the plan. */
     private static final Pattern CONTRAST = Pattern.compile("(?i)\\b(?:asked|requested|wanted|instead|but|only|not)\\b"
@@ -232,12 +239,25 @@ public final class AnswerGuard {
                 continue;
             }
             int minutes = minutesOf(duration);
-            boolean contrasted = requested.contains(minutes) && CONTRAST.matcher(sentence).find();
+            // The user's number may be quoted back only next to the plan's real one ("you asked for three hours,
+            // but only 90 minutes fit"); "five hours, not three" or "only five hours" states no true number.
+            boolean contrasted = requested.contains(minutes) && CONTRAST.matcher(sentence).find()
+                    && statesAllowedDuration(sentence, allowed);
             if (!allowed.contains(minutes) && !contrasted) {
                 wrong.add(duration.group().trim());
             }
         }
         return wrong;
+    }
+
+    private static boolean statesAllowedDuration(String sentence, Set<Integer> allowed) {
+        Matcher duration = DURATION.matcher(sentence);
+        while (duration.find()) {
+            if (allowed.contains(minutesOf(duration))) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static int minutesOf(Matcher duration) {
