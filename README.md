@@ -1,4 +1,4 @@
-# TaskFlow AI — Phase 3.4
+# TaskFlow AI — Phase 3.5
 
 A modern, full-stack **personal task manager** built with **Spring Boot 3**, **PostgreSQL** and **Next.js**, with an
 **AI assistant** powered by **LangChain4j** and **OpenAI**: a single `TaskAgent` (Phase 1), a **multi-agent system** in
@@ -19,8 +19,8 @@ This repository accompanies the Medium article series
 | Phase 3.1 | Evaluation framework: scenario dataset, scripted regression tier, opt-in live-model baseline, reproducible reports | ✅ Implemented |
 | Phase 3.2 | Deterministic rules: task rules for every write, estimated minutes, structured rule-checked day plans | ✅ Implemented |
 | **Phase 3.3** | Guardrails: input scope and injection checks, untrusted tool data, a write limit per message, grounded output checks on each agent (LangChain4j `OutputGuardrail` with one reprompt) and on the final answer, with a safe fallback | ✅ Implemented |
-| **Phase 3.4** | Isolated persistent memory: chat memory in PostgreSQL per user, conversation and agent, staged commits (a rejected answer is never remembered), transcript, conversation list with resume and delete, 30-day retention (this repository state) | ✅ Implemented |
-| Phase 3.5 | Runtime AI governance | Planned |
+| **Phase 3.4** | Isolated persistent memory: chat memory in PostgreSQL per user, conversation and agent, staged commits (a rejected answer is never remembered), transcript, conversation list with resume and delete, 30-day retention | ✅ Implemented |
+| **Phase 3.5** | Runtime AI governance: per-message execution budgets with a safe stop, human approval of deletes and bulk changes (applied once, all or nothing, rules re-checked), append-only audit trail with an Activity page (this repository state) | ✅ Implemented |
 
 > Phase 1 added exactly one agent: the `TaskAgent` creates, finds, reads and (since Phase 2) updates tasks through
 > LangChain4j tools that call the Phase 0 `TaskService`, and remembers the conversation. Phase 2 adds three read-only
@@ -417,6 +417,11 @@ npm start
 | `AI_MEMORY_RETENTION` | `30d` | Phase 3.4: conversations without activity for this long are deleted with their memory and transcript |
 | `AI_MEMORY_MAX_CONVERSATIONS` | `100` | Phase 3.4: conversations kept per user; the least recently used are deleted beyond this |
 | `AI_MEMORY_MAX_STORED_BYTES` | `262144` | Phase 3.4: upper bound on one stored memory window (JSON characters) |
+| `AI_GOVERNANCE_ENABLED` | `true` | Phase 3.5: budgets and approvals (the audit trail is always written) |
+| `AI_BUDGET_MAX_LLM_CALLS` / `AI_BUDGET_MAX_TOKENS` / `AI_BUDGET_MAX_DURATION` | `30` / `50000` / `90s` | Phase 3.5: execution budget of one message |
+| `AI_APPROVAL_THRESHOLD` | `3` | Phase 3.5: task changes one message may make without approval; deletes always need approval |
+| `AI_CONFIRMATION_TTL` | `5m` | Phase 3.5: how long prepared changes can be approved |
+| `AI_AUDIT_RETENTION` | `90d` | Phase 3.5: audit events older than this are deleted |
 | `AI_MEMORY_CLEANUP_INTERVAL` | `PT1H` | Phase 3.4: how often the retention job runs |
 | `AI_GUARDRAILS_ENABLED` | `true` | Phase 3.3: input, tool and output guardrails |
 | `AI_GUARDRAILS_MAX_WRITES` | `10` | Phase 3.3: task changes one assistant message may make |
@@ -492,6 +497,9 @@ The curl examples below assume that token is in `$TOKEN`.
 | `GET` | `/api/ai/conversations` | The caller's conversations, most recent first (Phase 3.4) | `200` |
 | `GET` | `/api/ai/conversations/{id}/messages` | The stored transcript of one of the caller's conversations (Phase 3.4) | `200` / `404` |
 | `DELETE` | `/api/ai/conversations/{id}` | Delete a conversation with its memory and transcript (Phase 3.4) | `204` / `404` |
+| `POST` | `/api/ai/confirmations/{id}/approve` | Apply changes the assistant prepared, once, all or nothing (Phase 3.5) | `200` / `404` / `409` / `410` |
+| `POST` | `/api/ai/confirmations/{id}/reject` | Discard prepared changes (Phase 3.5) | `200` / `404` / `409` / `410` |
+| `GET` | `/api/ai/audit?limit=100` | The caller's AI audit trail, newest first (Phase 3.5) | `200` |
 | `POST` | `/api/ai/chat` | Send a message to the single `TaskAgent` (Phase 1) | `200` |
 | `POST` | `/api/ai/supervisor/chat` | Send a message to the `TaskFlowSupervisor`, which routes to the specialised agents (Phase 2) | `200` |
 | `GET` | `/api/ai/agents` | The agents behind the supervisor (name, description, whether they can modify tasks) | `200` |
@@ -757,7 +765,10 @@ task creation through the drawer, complete/reopen status updates, date helpers, 
   committed only when a turn succeeds (a rejected answer, a guardrail reprompt or a failed turn is never remembered),
   a transcript with resume and delete in the UI, and 30-day retention. See
   [`docs/phase-3.4/IMPLEMENTATION.md`](docs/phase-3.4/IMPLEMENTATION.md).
-- **Phase 3.5 — Runtime AI governance.** Execution budgets, auditing and human approval of sensitive actions.
+- **Phase 3.5 — Runtime AI governance (done).** Per-message budgets (30 model calls, 50k tokens, 90 s) that stop a
+  message safely and report what was done; deletes and more than 3 changes per message wait for the user's approval
+  and are applied once, all or nothing; every agent call, tool call and policy decision is in an append-only audit
+  trail (`GET /api/ai/audit`, AI Activity page). See [`docs/phase-3.5/IMPLEMENTATION.md`](docs/phase-3.5/IMPLEMENTATION.md).
 
 See [`docs/phase-0/IMPLEMENTATION.md`](docs/phase-0/IMPLEMENTATION.md),
 [`docs/phase-1/IMPLEMENTATION.md`](docs/phase-1/IMPLEMENTATION.md) and

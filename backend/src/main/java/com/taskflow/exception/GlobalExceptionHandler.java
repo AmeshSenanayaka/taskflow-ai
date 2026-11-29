@@ -2,6 +2,7 @@ package com.taskflow.exception;
 
 import com.fasterxml.jackson.databind.exc.InvalidFormatException;
 import com.taskflow.ai.conversation.ConversationNotFoundException;
+import com.taskflow.ai.governance.ConfirmationException;
 import com.taskflow.ai.exception.AiServiceException;
 import com.taskflow.rules.RuleViolation;
 import com.taskflow.rules.RuleViolationException;
@@ -58,6 +59,14 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
         }
         problem.setProperty("errors", errors);
         problem.setProperty("violations", ex.violations());
+        return problem;
+    }
+
+    /** Phase 3.5: approving or rejecting prepared changes that are unknown (404), expired (410) or decided (409). */
+    @ExceptionHandler(ConfirmationException.class)
+    public ProblemDetail handleConfirmation(ConfirmationException ex) {
+        ProblemDetail problem = ProblemDetail.forStatusAndDetail(ex.status(), ex.getMessage());
+        problem.setTitle("Confirmation " + ex.status().getReasonPhrase().toLowerCase(java.util.Locale.ROOT));
         return problem;
     }
 

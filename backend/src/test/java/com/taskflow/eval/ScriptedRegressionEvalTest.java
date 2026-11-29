@@ -61,13 +61,21 @@ class ScriptedRegressionEvalTest extends AbstractAiIntegrationTest {
     private com.taskflow.ai.memory.ConversationMemory conversationMemory;
     @Autowired
     private com.taskflow.ai.memory.ChatMemoryRepository chatMemoryRepository;
+    @Autowired
+    private com.taskflow.ai.governance.GovernanceProperties governance;
+    @Autowired
+    private com.taskflow.ai.governance.PendingActionService pendingActions;
+    @Autowired
+    private com.taskflow.ai.governance.AuditService auditService;
 
     @TestFactory
     Stream<DynamicTest> scriptedScenarios() {
         ScenarioRunner runner = new ScenarioRunner(multiAgentService, conversations, userAccounts, preferences, tasks,
                 clock, model)
                 .withPersistence(() -> new MultiAgentService(agentFactory.supervisor(), conversationGuardrails,
-                        conversationMemory, conversations), chatMemoryRepository);
+                        conversationMemory, conversations, governance, pendingActions, auditService),
+                        chatMemoryRepository)
+                .withAudit(auditService);
         return DATASET.scenarios().stream().map(scenario -> DynamicTest.dynamicTest(
                 scenario.id() + " " + scenario.title(), () -> {
                     assumeTrue(scenario.executable(), () -> "not applicable until " + scenario.notApplicable().until());

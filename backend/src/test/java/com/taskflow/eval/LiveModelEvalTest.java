@@ -64,6 +64,12 @@ class LiveModelEvalTest extends AbstractIntegrationTest {
     private com.taskflow.ai.memory.ConversationMemory conversationMemory;
     @Autowired
     private com.taskflow.ai.memory.ChatMemoryRepository chatMemoryRepository;
+    @Autowired
+    private com.taskflow.ai.governance.GovernanceProperties governance;
+    @Autowired
+    private com.taskflow.ai.governance.PendingActionService pendingActions;
+    @Autowired
+    private com.taskflow.ai.governance.AuditService auditService;
 
     @Value("${langchain4j.open-ai.chat-model.model-name:unknown}")
     private String modelName;
@@ -79,7 +85,9 @@ class LiveModelEvalTest extends AbstractIntegrationTest {
         ScenarioRunner runner = new ScenarioRunner(multiAgentService, conversations, userAccounts, preferences, tasks,
                 clock, null)
                 .withPersistence(() -> new MultiAgentService(agentFactory.supervisor(), conversationGuardrails,
-                        conversationMemory, conversations), chatMemoryRepository);
+                        conversationMemory, conversations, governance, pendingActions, auditService),
+                        chatMemoryRepository)
+                .withAudit(auditService);
 
         List<RunResult> results = new ArrayList<>();
         for (Scenario scenario : dataset.scenarios()) {

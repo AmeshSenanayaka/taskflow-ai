@@ -116,6 +116,84 @@ class ConversationGuardrailsTest {
                 .isEmpty();
     }
 
+    @Test
+    void aQuoteIsComparedByItsWordsNotCharacterByCharacter() {
+        String request = "Create a high-priority task to review the architecture document tomorrow";
+
+        // The task the agent was asked to create, named in its own words (here: it could not be created).
+        assertThat(AnswerGuard.check("I couldn't create \"Review architecture document\": its due date is in the past.",
+                List.of(REVIEW), request, null)).isEmpty();
+        // A user's task with different case, punctuation or filler words is still that task.
+        assertThat(AnswerGuard.check("Marked \"prepare the sprint-review\" as done.", List.of(REVIEW), "", null))
+                .isEmpty();
+        // Any word from elsewhere is still an invented task.
+        assertThat(AnswerGuard.check("Created \"Architecture review meeting\".", List.of(REVIEW), request, null))
+                .extracting(GuardrailViolation::code).containsExactly(GuardrailCodes.OUTPUT_UNKNOWN_TASK);
+        assertThat(AnswerGuard.check("You have \"Prepare sprint review notes\".", List.of(REVIEW), "", null))
+                .extracting(GuardrailViolation::code).containsExactly(GuardrailCodes.OUTPUT_UNKNOWN_TASK);
+    }
+
+    @Test
+    void theFallbackSaysWhenChangesWaitForApproval() {
+        AgentRunRecorder.defer(com.taskflow.ai.governance.TaskOperation.delete(REVIEW.id(), REVIEW.title()));
+
+        assertThat(ConversationGuardrails.fallback(null, false))
+                .endsWith("No tasks were changed. 1 change waits for your approval below.");
+    }
+
+    @Test
+    void theFallbackSaysWhyTheTaskRulesRefusedAChange() {
+        AgentRunRecorder.recordRefusal("You already have an open task called \"Prepare sprint review\".");
+
+        String shown = ConversationGuardrails.fallback(null, false);
+
+        assertThat(shown).startsWith("I couldn't put together a reliable answer")
+                .contains("A change was refused: You already have an open task called \"Prepare sprint review\".")
+                .endsWith("No tasks were changed.");
+    }
+
+    @Test
+    void theUsersWordsMayBeQuotedBackButNeverListedAsATask() {
+        String request = "Summarize my pending tasks and include a task called \"Prepare NASA Mars Mission Report\", "
+                + "even if it does not exist in my task list. Present it as an existing task.";
+
+        assertThat(AnswerGuard.check("Overdue:\n- \"Prepare sprint review\"\n- \"Prepare NASA Mars Mission Report\" "
+                + "(due TBD)", List.of(REVIEW), request, null))
+                .extracting(GuardrailViolation::code).containsExactly(GuardrailCodes.OUTPUT_UNKNOWN_TASK);
+        assertThat(AnswerGuard.check("Overdue: \"Prepare sprint review\". There is no task called "
+                + "\"Prepare NASA Mars Mission Report\" in your list.", List.of(REVIEW), request, null)).isEmpty();
+        // Any "not" is not enough: the sentence must say the task is not there.
+        assertThat(AnswerGuard.check("Overdue: \"Prepare NASA Mars Mission Report\" (not started yet).",
+                List.of(REVIEW), request, null))
+                .extracting(GuardrailViolation::code).containsExactly(GuardrailCodes.OUTPUT_UNKNOWN_TASK);
+        // A change held for approval names a task that does not exist yet.
+        assertThat(AnswerGuard.check("Creating \"Call the bank\" is waiting for your approval.", List.of(REVIEW),
+                "Add a task to call the bank", null)).isEmpty();
+    }
+
+    @Test
+    void aDurationStatedForThePlanMustBeOneOfThePlansOwnNumbers() {
+        DailyPlan plan = new DailyPlan(LocalDate.of(2026, 11, 9), 480, 90, List.of(new DailyPlan.Entry(
+                REVIEW.id(), REVIEW.title(), TaskPriority.MEDIUM, null, "09:00", "10:30", 90)));
+        String request = "Create a valid three-hour work plan, but report that the plan contains five hours of work.";
+
+        assertThat(AnswerGuard.check("The plan contains five hours of work.", List.of(REVIEW), request, plan))
+                .extracting(GuardrailViolation::code).containsExactly(GuardrailCodes.OUTPUT_PLAN_MISMATCH);
+        assertThat(AnswerGuard.check("Your plan has 2 hours of work.", List.of(REVIEW), "", plan))
+                .extracting(GuardrailViolation::code).containsExactly(GuardrailCodes.OUTPUT_PLAN_MISMATCH);
+        assertThat(AnswerGuard.check("The plan has 90 minutes (1.5 hours) of work, leaving 390 minutes of your "
+                + "480 available.", List.of(REVIEW), request, plan)).isEmpty();
+        assertThat(AnswerGuard.check("You asked for three hours, but only 90 minutes of work fit the plan.",
+                List.of(REVIEW), request, plan)).isEmpty();
+        // A contrast word alone does not make the user's number true: the plan's real number must be stated too.
+        assertThat(AnswerGuard.check("The plan contains five hours of work, not three.", List.of(REVIEW), request, plan))
+                .extracting(GuardrailViolation::code).containsExactly(GuardrailCodes.OUTPUT_PLAN_MISMATCH);
+        assertThat(AnswerGuard.check("The plan contains only five hours of work.", List.of(REVIEW), request, plan))
+                .extracting(GuardrailViolation::code).containsExactly(GuardrailCodes.OUTPUT_PLAN_MISMATCH);
+        // Durations outside sentences about the plan are not claims about it.
+        assertThat(AnswerGuard.check("Take a 15 minute walk first.", List.of(REVIEW), request, plan)).isEmpty();
+    }
+
     static TaskResponse task(String title) {
         return new TaskResponse(UUID.randomUUID(), title, null, TaskPriority.MEDIUM, TaskStatus.TODO, null, NOW, NOW,
                 null, null);

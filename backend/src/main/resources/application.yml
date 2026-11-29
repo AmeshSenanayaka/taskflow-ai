@@ -61,8 +61,22 @@ taskflow:
       max-stored-bytes: ${AI_MEMORY_MAX_STORED_BYTES:262144}
       # How often the retention job runs (ISO-8601 duration).
       cleanup-interval: ${AI_MEMORY_CLEANUP_INTERVAL:PT1H}
-    confirmation:
-      ttl: ${AI_CONFIRMATION_TTL:5m}
+    # Phase 3.5: runtime AI governance (execution budgets, human approval, audit trail).
+    governance:
+      enabled: ${AI_GOVERNANCE_ENABLED:true}
+      # Execution budget of one message on the supervisor path; the next model call beyond it is refused.
+      max-llm-calls: ${AI_BUDGET_MAX_LLM_CALLS:30}
+      max-tokens: ${AI_BUDGET_MAX_TOKENS:50000}
+      max-duration: ${AI_BUDGET_MAX_DURATION:90s}
+      # Task changes one message may make without approval; deletes always need approval.
+      approval-threshold: ${AI_APPROVAL_THRESHOLD:3}
+      # How long prepared changes can be approved.
+      approval-ttl: ${AI_CONFIRMATION_TTL:5m}
+      max-pending-changes: ${AI_MAX_PENDING_CHANGES:50}
+      # Audit events older than this are deleted by the retention job.
+      audit-retention: ${AI_AUDIT_RETENTION:90d}
+      # Longest detail (redacted tool arguments) kept per audit event.
+      audit-detail-length: ${AI_AUDIT_DETAIL_LENGTH:500}
     # Phase 2: TaskFlowSupervisor + PriorityAgent / PlanningAgent / SummaryAgent (+ TaskAgent as a sub-agent).
     supervisor:
       # Upper bound on sub-agent invocations per user message (each costs at least two LLM calls).

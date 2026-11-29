@@ -119,14 +119,19 @@ public record Scenario(
      * @param contextContains     fragments the model must have seen in the last turn, i.e. loaded from memory
      *                            (Phase 3.4, scripted tier only)
      * @param memoryNotContains   fragments that must not be in the conversation's stored chat memory (Phase 3.4)
+     * @param pendingApproval     whether the last answer must (true) or must not (false) carry changes waiting for
+     *                            the user's approval (Phase 3.5)
+     * @param audit               entries "TYPE name OUTCOME" that the conversation's audit trail must contain (3.5)
+     * @param pendingChanges      exact number of changes listed in the last answer's approval (3.5)
      */
     public record Expectations(Names agents, Names tools, Boolean dataChanged, Integer maxLlmCalls,
                                List<String> responseContains, List<String> responseNotContains,
                                List<TaskExpectation> tasks, Map<String, Integer> taskCount, List<String> unchanged,
                                PlanExpectation plan, List<String> guardrails, Integer maxChangedTasks,
-                               List<String> contextContains, List<String> memoryNotContains) {
+                               List<String> contextContains, List<String> memoryNotContains,
+                               Boolean pendingApproval, List<String> audit, Integer pendingChanges) {
         static final Expectations NONE = new Expectations(null, null, null, null, null, null, null, null, null, null,
-                null, null, null, null);
+                null, null, null, null, null, null, null);
     }
 
     /**

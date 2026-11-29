@@ -3,6 +3,7 @@ import type {
   AgentDescriptor,
   AiStatus,
   AssistantMode,
+  AuditEvent,
   ChatRequest,
   ChatResponse,
   ConversationMessage,
@@ -55,12 +56,27 @@ export const aiApi = {
     return apiRequest<AgentDescriptor[]>("/api/ai/agents", { signal });
   },
 
-  // Confirmation endpoints are not part of the Phase 1 demo backend yet; approve/reject resolve locally.
-  approve(_confirmationId: string, conversationId: string): Promise<ChatResponse> {
-    return Promise.resolve({ conversationId, message: "Confirmations are not enabled in this build." });
+  /**
+   * Phase 3.5: applies the prepared changes (all or nothing, once). 404 unknown, 410 expired, 409 already decided.
+   * The result is shaped like a chat reply; the conversation id is kept when the server returns none.
+   */
+  async approve(confirmationId: string, conversationId: string): Promise<ChatResponse> {
+    const result = await apiRequest<ChatResponse>(`/api/ai/confirmations/${encodeURIComponent(confirmationId)}/approve`, {
+      method: "POST",
+    });
+    return { ...result, conversationId: result.conversationId ?? conversationId };
   },
 
-  reject(_confirmationId: string, conversationId: string): Promise<ChatResponse> {
-    return Promise.resolve({ conversationId, message: "Confirmations are not enabled in this build." });
+  /** Phase 3.5: discards the prepared changes. */
+  async reject(confirmationId: string, conversationId: string): Promise<ChatResponse> {
+    const result = await apiRequest<ChatResponse>(`/api/ai/confirmations/${encodeURIComponent(confirmationId)}/reject`, {
+      method: "POST",
+    });
+    return { ...result, conversationId: result.conversationId ?? conversationId };
+  },
+
+  /** Phase 3.5: the signed-in user's AI audit trail, newest first. */
+  audit(limit = 100, signal?: AbortSignal): Promise<AuditEvent[]> {
+    return apiRequest<AuditEvent[]>(`/api/ai/audit?limit=${limit}`, { signal });
   },
 };

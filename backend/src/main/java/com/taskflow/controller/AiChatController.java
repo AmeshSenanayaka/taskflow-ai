@@ -3,12 +3,17 @@ import com.taskflow.ai.agent.TaskAgent;
 import com.taskflow.ai.conversation.ConversationRef;
 import com.taskflow.ai.conversation.ConversationService;
 import com.taskflow.ai.dto.AgentDescriptor;
+import com.taskflow.ai.dto.AuditEventResponse;
+import com.taskflow.ai.dto.ConfirmationResult;
+import com.taskflow.ai.dto.PendingConfirmation;
 import com.taskflow.ai.dto.ConversationMessage;
 import com.taskflow.ai.dto.ConversationSummary;
 import com.taskflow.ai.dto.SupervisorChatResponse;
 import com.taskflow.ai.exception.AiServiceException;
 import com.taskflow.ai.guardrail.ConversationGuardrails;
 import com.taskflow.ai.guardrail.GuardrailCodes;
+import com.taskflow.ai.governance.AuditService;
+import com.taskflow.ai.governance.PendingActionService;
 import com.taskflow.ai.memory.ConversationMemory;
 import com.taskflow.ai.orchestration.AgentRunRecorder;
 import com.taskflow.ai.service.MultiAgentService;
@@ -52,6 +57,8 @@ public class AiChatController {
     private final ConversationService conversations;
     private final CurrentUserProvider currentUser;
     private final ConversationMemory memory;
+    private final PendingActionService pendingActions;
+    private final AuditService audit;
 
     @Value("${langchain4j.open-ai.chat-model.model-name:unknown}")
     private String modelName;
@@ -103,6 +110,9 @@ public class AiChatController {
         // Ownership first: an unknown or foreign conversation is a 404 and never reaches the model.
         ConversationRef conversation = conversations.requireOwned(currentUser.userId(), request.conversationId());
         String response;
+        PendingConfirmation pending;
+        long started = System.nanoTime();
+        String outcome = "FAILED";
         // Recording the request lets the write guardrail count task changes on this path too, and lets the
         // input guardrail report which check refused the message.
         AgentRunRecorder.Run run = AgentRunRecorder.open();
@@ -119,7 +129,10 @@ public class AiChatController {
                 // The user still gets the answer; the model forgets the turn (see MultiAgentService.commitMemory).
                 log.error("memory.commit-failed error={}", ex.toString(), ex);
             }
+            // Phase 3.5: changes held for approval become one pending action.
+            pending = pendingActions.create(conversation, run.deferred());
             conversations.recordTurn(conversation, request.message(), response, null, run.guardrails());
+            outcome = "SUCCESS";
         } catch (InputGuardrailException ex) {
             // Phase 3.3: TaskAgent's @InputGuardrails(TaskScopeInputGuardrail.class) refused the message.
             // Phase 3.4: nothing of the refused turn is kept in memory; the transcript shows the refusal.
@@ -128,7 +141,8 @@ public class AiChatController {
             String reply = ConversationGuardrails.replyFor(code);
             memory.discard();
             conversations.recordTurn(conversation, request.message(), reply, null, List.of(code));
-            return ResponseEntity.ok(new ChatResponse(conversation.id().toString(), reply));
+            outcome = "REFUSED";
+            return ResponseEntity.ok(new ChatResponse(conversation.id().toString(), reply, null));
         } catch (RuntimeException ex) {
             // Tool failures never reach here (LangChain4j feeds them back to the model); this is the model
             // call itself failing: rate limit, timeout, bad key, network. Log the detail, return a safe message.
@@ -138,15 +152,35 @@ public class AiChatController {
             throw translated;
         } finally {
             memory.discard();
+            // Phase 3.5: the Phase 1 agent is not a LangChain4j agentic system, so its tool calls are not observed
+            // one by one; the audit trail records the request, its policy decisions and approvals.
+            audit.recordTurn(conversation.ownerId(), conversation.id(), null, "agent", outcome, run,
+                    (System.nanoTime() - started) / 1_000_000);
             AgentRunRecorder.close();
         }
 
-        return ResponseEntity.ok(
-                new ChatResponse(
-                        conversation.id().toString(),
-                        response
-                )
-        );
+        return ResponseEntity.ok(new ChatResponse(conversation.id().toString(), response, pending));
+    }
+
+    @Operation(summary = "Approve changes the assistant prepared (Phase 3.5)",
+            description = "Applies exactly the prepared changes, all or nothing, through the task rules. 404 for an "
+                    + "unknown id or another user's, 410 when expired, 409 when already decided.")
+    @PostMapping("/confirmations/{confirmationId}/approve")
+    public ConfirmationResult approve(@PathVariable String confirmationId) {
+        return pendingActions.approve(currentUser.userId(), confirmationId);
+    }
+
+    @Operation(summary = "Reject changes the assistant prepared (Phase 3.5)")
+    @PostMapping("/confirmations/{confirmationId}/reject")
+    public ConfirmationResult reject(@PathVariable String confirmationId) {
+        return pendingActions.reject(currentUser.userId(), confirmationId);
+    }
+
+    @Operation(summary = "The caller's AI audit trail, newest first (Phase 3.5)",
+            description = "Agent calls, tool calls (redacted arguments), guardrails, budgets and approvals.")
+    @GetMapping("/audit")
+    public List<AuditEventResponse> audit(@RequestParam(name = "limit", defaultValue = "100") int limit) {
+        return audit.list(currentUser.userId(), limit);
     }
 
     @Operation(summary = "Send a message to the TaskFlowSupervisor (Phase 2)",
@@ -178,7 +212,9 @@ public class AiChatController {
 
     public record ChatResponse(
             String conversationId,
-            String message
+            String message,
+            /* Phase 3.5: changes that wait for the user's approval, if any. */
+            PendingConfirmation pendingConfirmation
     ) {}
 
     public record AiStatus(

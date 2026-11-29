@@ -1,6 +1,9 @@
 package com.taskflow.ai.config;
 
 import com.taskflow.ai.conversation.ConversationService;
+import com.taskflow.ai.governance.AuditService;
+import com.taskflow.ai.governance.GovernanceProperties;
+import com.taskflow.ai.governance.PendingActionService;
 import com.taskflow.ai.memory.ChatMemoryRepository;
 import com.taskflow.ai.memory.ConversationMemory;
 import com.taskflow.ai.memory.ConversationRetentionJob;
@@ -22,7 +25,7 @@ import java.util.List;
  */
 @Configuration
 @EnableScheduling
-@EnableConfigurationProperties(MemoryProperties.class)
+@EnableConfigurationProperties({MemoryProperties.class, GovernanceProperties.class})
 public class MemoryConfig {
 
     @Bean
@@ -45,7 +48,8 @@ public class MemoryConfig {
     }
 
     @Bean
-    public ConversationRetentionJob conversationRetentionJob(ConversationService conversations, Clock clock) {
-        return new ConversationRetentionJob(conversations, clock);
+    public ConversationRetentionJob conversationRetentionJob(ConversationService conversations, AuditService audit,
+                                                             PendingActionService pendingActions, Clock clock) {
+        return new ConversationRetentionJob(conversations, audit, pendingActions, clock);
     }
 }

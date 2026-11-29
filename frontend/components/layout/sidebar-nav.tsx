@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { CalendarClock, CalendarDays, CheckCircle2, LayoutDashboard, ListTodo, Settings, Sparkles } from "lucide-react";
+import { CalendarClock, CalendarDays, CheckCircle2, LayoutDashboard, ListTodo, ScrollText, Settings, Sparkles } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 export const NAV_ITEMS = [
@@ -12,6 +12,7 @@ export const NAV_ITEMS = [
   { href: "/today", label: "Today", icon: CalendarDays },
   { href: "/upcoming", label: "Upcoming", icon: CalendarClock },
   { href: "/completed", label: "Completed", icon: CheckCircle2 },
+  { href: "/activity", label: "AI Activity", icon: ScrollText },
   { href: "/settings", label: "Settings", icon: Settings },
 ] as const;
 
